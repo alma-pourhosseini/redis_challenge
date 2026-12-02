@@ -8,7 +8,7 @@
 ## پیش‌نیاز و اجرا
 
 - .NET SDK 10
-- Redis (با نسخه 7.4 آزمایش شده است)
+- Redis
 
 ```bash
 dotnet build
