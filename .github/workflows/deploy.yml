@@ -1,0 +1,26 @@
+
+name: Manual Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Docker image tag to deploy (e.g. v1.0.0)"
+        required: true
+        type: string
+
+jobs:
+  deploy:
+    name: Deploy Shop Catalog
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Validate image tag
+        run: |
+          if [[ ! "${{ inputs.image_tag }}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid image tag. Expected format: v1.0.0"
+            exit 1
+          fi
+
+          echo "Selected image: ghcr.io/${GITHUB_REPOSITORY}:${{ inputs.image_tag }}"
+
