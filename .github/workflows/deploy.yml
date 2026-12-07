@@ -23,9 +23,7 @@ jobs:
     environment: production
 
     steps:
-      # --------------------------------------------------
       # 1. Validate image tag
-      # --------------------------------------------------
       - name: Validate image tag
         env:
           IMAGE_TAG: ${{ inputs.image_tag }}
@@ -39,9 +37,7 @@ jobs:
 
           echo "Selected image: ghcr.io/${GITHUB_REPOSITORY}:${IMAGE_TAG}"
 
-      # --------------------------------------------------
       # 2. Verify image exists in GHCR
-      # --------------------------------------------------
       - name: Verify image exists in GHCR
         env:
           IMAGE_TAG: ${{ inputs.image_tag }}
@@ -54,9 +50,7 @@ jobs:
 
           echo "Image exists: $IMAGE"
 
-      # --------------------------------------------------
       # 3. Configure SSH
-      # --------------------------------------------------
       - name: Configure SSH
         env:
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
@@ -72,9 +66,7 @@ jobs:
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
 
-      # --------------------------------------------------
       # 4. Deploy to Docker Swarm
-      # --------------------------------------------------
       - name: Deploy to Docker Swarm
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
@@ -114,7 +106,7 @@ jobs:
 
           IMAGE="ghcr.io/alma-pourhosseini/redis_challenge:${IMAGE_TAG}"
 
-          # Pull image
+          # Pull image on manager
           echo "Pulling image: $IMAGE"
           docker pull "$IMAGE"
 
@@ -126,45 +118,44 @@ jobs:
             -c "$STACK_FILE" \
             shop
 
-          # Wait for deployment
-          echo "Waiting for service update..."
+          # Wait for the requested image tasks
+          echo "Waiting for service tasks..."
 
           for i in $(seq 1 30); do
 
             CURRENT_IMAGE=$(docker service inspect "$SERVICE" \
               --format '{{.Spec.TaskTemplate.ContainerSpec.Image}}')
 
+            RUNNING_TASKS=$(docker service ps "$SERVICE" \
+              --filter desired-state=running \
+              --format '{{.Image}}|{{.CurrentState}}' |
+              awk -v tag=":${IMAGE_TAG}@" '
+                index($1, tag) && $2 == "Running" { count++ }
+                END { print count+0 }
+              ')
+
             REPLICAS_RAW=$(docker service ls \
               --filter "name=$SERVICE" \
               --format '{{.Replicas}}')
 
-            # Convert "2/2 (max 1 per node)" to "2/2"
             REPLICAS="${REPLICAS_RAW%% *}"
 
-            UPDATE_STATE=$(docker service inspect "$SERVICE" \
-              --format '{{if .UpdateStatus}}{{.UpdateStatus.State}}{{else}}none{{end}}')
-
             echo "Image: $CURRENT_IMAGE"
+            echo "Running tasks with requested version: $RUNNING_TASKS"
             echo "Replicas: $REPLICAS"
-            echo "Update state: $UPDATE_STATE"
-
-            # Detect failed update or rollback
-            if [[ "$UPDATE_STATE" == "paused" ||
-                  "$UPDATE_STATE" == "rollback_started" ||
-                  "$UPDATE_STATE" == "rollback_completed" ]]; then
-
-              echo "Deployment failed or rolled back."
-              docker service ps "$SERVICE" --no-trunc
-              exit 1
-            fi
 
             # Success condition
             if [[ "$CURRENT_IMAGE" == *":${IMAGE_TAG}@"* &&
                   "$REPLICAS" == "2/2" &&
-                  "$UPDATE_STATE" == "completed" ]]; then
+                  "$RUNNING_TASKS" == "2" ]]; then
 
               echo "Deployment successful."
               exit 0
+            fi
+
+            # Show task errors if replicas are not ready
+            if [[ "$REPLICAS" != "2/2" ]]; then
+              echo "Waiting for replicas..."
             fi
 
             sleep 5
@@ -176,9 +167,7 @@ jobs:
 
           REMOTE
 
-      # --------------------------------------------------
       # 5. Verify public API health
-      # --------------------------------------------------
       - name: Verify public API health
         run: |
           set -euo pipefail
@@ -198,9 +187,7 @@ jobs:
           echo "Public API health check failed."
           exit 1
 
-      # --------------------------------------------------
       # 6. Deployment summary
-      # --------------------------------------------------
       - name: Deployment summary
         env:
           IMAGE_TAG: ${{ inputs.image_tag }}
