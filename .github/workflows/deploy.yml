@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       image_tag:
-        description: "Image version to deploy (e.g. v1.0.2)"
+        description: "Docker image version (e.g. v1.0.2)"
         required: true
         type: string
 
@@ -24,6 +24,7 @@ jobs:
     environment: production
 
     steps:
+
       # ----------------------------------------
       # 1. Validate image tag
       # ----------------------------------------
@@ -39,10 +40,10 @@ jobs:
             exit 1
           fi
 
-          echo "Deploying version: $IMAGE_TAG"
+          echo "Selected version: $IMAGE_TAG"
 
       # ----------------------------------------
-      # 2. Verify image exists in GHCR
+      # 2. Verify image in GHCR
       # ----------------------------------------
       - name: Verify Docker image
         env:
@@ -77,7 +78,7 @@ jobs:
           chmod 600 ~/.ssh/known_hosts
 
       # ----------------------------------------
-      # 4. SSH connection test
+      # 4. Test SSH
       # ----------------------------------------
       - name: Test SSH connection
         env:
@@ -121,12 +122,13 @@ jobs:
 
           STACK_FILE="/opt/docker-stack.yml"
           SERVICE="shop_catalog-api"
-          REPLICAS_EXPECTED=2
+          EXPECTED_REPLICAS=2
 
           IMAGE="ghcr.io/alma-pourhosseini/redis_challenge:${IMAGE_TAG}"
 
           echo "======================================"
           echo "Starting deployment"
+          echo "Version: $IMAGE_TAG"
           echo "Image: $IMAGE"
           echo "======================================"
 
@@ -144,6 +146,12 @@ jobs:
             exit 1
           fi
 
+          # Validate rendered stack configuration
+          echo "Validating stack configuration..."
+
+          IMAGE_TAG="$IMAGE_TAG" docker stack config \
+            -c "$STACK_FILE" > /dev/null
+
           # Pull image on manager
           echo "Pulling image..."
           docker pull "$IMAGE"
@@ -156,8 +164,8 @@ jobs:
             -c "$STACK_FILE" \
             shop
 
-          # Wait for the requested image tasks
-          echo "Waiting for all replicas..."
+          # Wait for deployment
+          echo "Waiting for two running replicas..."
 
           DEPLOYED=false
 
@@ -170,36 +178,37 @@ jobs:
               --filter "name=$SERVICE" \
               --format '{{.Replicas}}')
 
+            # Convert "2/2 (max 1 per node)" to "2/2"
             REPLICAS="${REPLICAS_RAW%% *}"
 
+            # Count running tasks
             RUNNING_TASKS=$(docker service ps "$SERVICE" \
               --filter desired-state=running \
-              --format '{{.Image}}|{{.CurrentState}}' |
-              awk -F'|' -v tag=":${IMAGE_TAG}@" '
-                index($1, tag) > 0 &&
-                $2 ~ /^Running([[:space:]]|$)/ {
-                  count++
-                }
-                END {
-                  print count+0
-                }
-              ')
+              --format '{{.CurrentState}}' |
+              grep -cE '^Running([[:space:]]|$)' || true)
 
             echo "--------------------------------------"
             echo "Attempt: $i/36"
-            echo "Current image: $CURRENT_IMAGE"
+            echo "Image: $CURRENT_IMAGE"
             echo "Replicas: $REPLICAS"
-            echo "Running tasks with requested image: $RUNNING_TASKS"
+            echo "Running tasks: $RUNNING_TASKS"
+
+            # Verify exact image version
+            IMAGE_MATCH=false
+
+            if [[ "$CURRENT_IMAGE" == "${IMAGE}@"* ]]; then
+              IMAGE_MATCH=true
+            fi
 
             # Success condition
-            if [[ "$CURRENT_IMAGE" == "$IMAGE@"* &&
-                  "$REPLICAS" == "${REPLICAS_EXPECTED}/${REPLICAS_EXPECTED}" &&
-                  "$RUNNING_TASKS" == "$REPLICAS_EXPECTED" ]]; then
+            if [[ "$IMAGE_MATCH" == "true" &&
+                  "$REPLICAS" == "2/2" &&
+                  "$RUNNING_TASKS" == "$EXPECTED_REPLICAS" ]]; then
 
               echo "======================================"
-              echo "Deployment successful!"
+              echo "DEPLOYMENT SUCCESSFUL"
               echo "Image: $CURRENT_IMAGE"
-              echo "Running replicas: $RUNNING_TASKS/$REPLICAS_EXPECTED"
+              echo "Replicas: $RUNNING_TASKS/$EXPECTED_REPLICAS"
               echo "======================================"
 
               DEPLOYED=true
@@ -209,12 +218,18 @@ jobs:
             sleep 5
           done
 
+          # Deployment timeout
           if [[ "$DEPLOYED" != "true" ]]; then
+
             echo "ERROR: Deployment timed out."
 
-            echo "Current service:"
+            echo "Service image:"
             docker service inspect "$SERVICE" \
-              --format '{{json .Spec.TaskTemplate.ContainerSpec}}'
+              --format '{{.Spec.TaskTemplate.ContainerSpec.Image}}'
+
+            echo "Service replicas:"
+            docker service ls \
+              --filter "name=$SERVICE"
 
             echo "Service tasks:"
             docker service ps "$SERVICE" --no-trunc
@@ -231,7 +246,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          echo "Checking public API..."
+          echo "Checking public API health..."
 
           for i in $(seq 1 12); do
 
@@ -272,8 +287,8 @@ jobs:
             echo ""
             echo "- Environment: Production"
             echo "- Image: ghcr.io/${GITHUB_REPOSITORY}:${IMAGE_TAG}"
-            echo "- Server: ${DEPLOY_HOST}"
-            echo "- Desired replicas: 2"
-            echo "- Public health check: Passed"
+            echo "- Manager: ${DEPLOY_HOST}"
+            echo "- Running replicas: 2/2"
+            echo "- Public API health: Passed"
           } >> "$GITHUB_STEP_SUMMARY"
 
