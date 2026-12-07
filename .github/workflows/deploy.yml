@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       image_tag:
-        description: "Docker image tag to deploy (e.g. v1.0.1)"
+        description: "Docker image tag to deploy (e.g. v1.0.2)"
         required: true
         type: string
 
@@ -23,6 +23,9 @@ jobs:
     environment: production
 
     steps:
+      # --------------------------------------------------
+      # 1. Validate image tag
+      # --------------------------------------------------
       - name: Validate image tag
         env:
           IMAGE_TAG: ${{ inputs.image_tag }}
@@ -36,6 +39,9 @@ jobs:
 
           echo "Selected image: ghcr.io/${GITHUB_REPOSITORY}:${IMAGE_TAG}"
 
+      # --------------------------------------------------
+      # 2. Verify image exists in GHCR
+      # --------------------------------------------------
       - name: Verify image exists in GHCR
         env:
           IMAGE_TAG: ${{ inputs.image_tag }}
@@ -48,6 +54,9 @@ jobs:
 
           echo "Image exists: $IMAGE"
 
+      # --------------------------------------------------
+      # 3. Configure SSH
+      # --------------------------------------------------
       - name: Configure SSH
         env:
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
@@ -63,6 +72,9 @@ jobs:
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
 
+      # --------------------------------------------------
+      # 4. Deploy to Docker Swarm
+      # --------------------------------------------------
       - name: Deploy to Docker Swarm
         env:
           DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
@@ -80,6 +92,7 @@ jobs:
             -o StrictHostKeyChecking=yes \
             "$DEPLOY_USER@$DEPLOY_HOST" \
             "IMAGE_TAG='$IMAGE_TAG' bash -s" <<'REMOTE'
+
           set -Eeuo pipefail
 
           STACK_FILE="/opt/docker-stack.yml"
@@ -87,11 +100,13 @@ jobs:
 
           echo "Deploying image tag: $IMAGE_TAG"
 
+          # Verify stack file
           if [[ ! -f "$STACK_FILE" ]]; then
             echo "Stack file not found: $STACK_FILE"
             exit 1
           fi
 
+          # Verify Swarm manager
           if ! docker info --format '{{.Swarm.ControlAvailable}}' | grep -q true; then
             echo "This node is not an active Swarm manager."
             exit 1
@@ -99,24 +114,32 @@ jobs:
 
           IMAGE="ghcr.io/alma-pourhosseini/redis_challenge:${IMAGE_TAG}"
 
+          # Pull image
           echo "Pulling image: $IMAGE"
           docker pull "$IMAGE"
 
+          # Deploy stack
           echo "Deploying stack..."
+
           IMAGE_TAG="$IMAGE_TAG" docker stack deploy \
             --resolve-image always \
             -c "$STACK_FILE" \
             shop
 
+          # Wait for deployment
           echo "Waiting for service update..."
 
-          for i in $(seq 1 60); do
+          for i in $(seq 1 30); do
+
             CURRENT_IMAGE=$(docker service inspect "$SERVICE" \
               --format '{{.Spec.TaskTemplate.ContainerSpec.Image}}')
 
-            REPLICAS=$(docker service ls \
+            REPLICAS_RAW=$(docker service ls \
               --filter "name=$SERVICE" \
               --format '{{.Replicas}}')
+
+            # Convert "2/2 (max 1 per node)" to "2/2"
+            REPLICAS="${REPLICAS_RAW%% *}"
 
             UPDATE_STATE=$(docker service inspect "$SERVICE" \
               --format '{{if .UpdateStatus}}{{.UpdateStatus.State}}{{else}}none{{end}}')
@@ -125,14 +148,22 @@ jobs:
             echo "Replicas: $REPLICAS"
             echo "Update state: $UPDATE_STATE"
 
-            if [[ "$UPDATE_STATE" == "paused" || "$UPDATE_STATE" == "rollback_started" || "$UPDATE_STATE" == "rollback_completed" ]]; then
-              echo "Swarm update failed."
+            # Detect failed update or rollback
+            if [[ "$UPDATE_STATE" == "paused" ||
+                  "$UPDATE_STATE" == "rollback_started" ||
+                  "$UPDATE_STATE" == "rollback_completed" ]]; then
+
+              echo "Deployment failed or rolled back."
               docker service ps "$SERVICE" --no-trunc
               exit 1
             fi
 
-            if [[ "$CURRENT_IMAGE" == *":${IMAGE_TAG}@"* && "$REPLICAS" == "2/2" && "$UPDATE_STATE" == "completed" ]]; then
-              echo "Deployment completed successfully."
+            # Success condition
+            if [[ "$CURRENT_IMAGE" == *":${IMAGE_TAG}@"* &&
+                  "$REPLICAS" == "2/2" &&
+                  "$UPDATE_STATE" == "completed" ]]; then
+
+              echo "Deployment successful."
               exit 0
             fi
 
@@ -142,13 +173,18 @@ jobs:
           echo "Deployment timed out."
           docker service ps "$SERVICE" --no-trunc
           exit 1
+
           REMOTE
 
+      # --------------------------------------------------
+      # 5. Verify public API health
+      # --------------------------------------------------
       - name: Verify public API health
         run: |
           set -euo pipefail
 
           for i in $(seq 1 12); do
+
             if curl -fsS https://asa.zayb.ir/health/ready; then
               echo
               echo "Public API is healthy."
@@ -162,13 +198,20 @@ jobs:
           echo "Public API health check failed."
           exit 1
 
+      # --------------------------------------------------
+      # 6. Deployment summary
+      # --------------------------------------------------
       - name: Deployment summary
         env:
           IMAGE_TAG: ${{ inputs.image_tag }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
         run: |
-          echo "## Deployment successful" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Environment: Production" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Image: ghcr.io/${GITHUB_REPOSITORY}:${IMAGE_TAG}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Swarm Manager: ${DEPLOY_HOST:-configured through GitHub Secrets}" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "## Deployment successful"
+            echo ""
+            echo "- Environment: Production"
+            echo "- Image: ghcr.io/${GITHUB_REPOSITORY}:${IMAGE_TAG}"
+            echo "- Swarm Manager: ${DEPLOY_HOST}"
+            echo "- Replicas: 2/2"
+          } >> "$GITHUB_STEP_SUMMARY"
 
