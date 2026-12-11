@@ -710,56 +710,59 @@ Resource limit مصرف هر Replica را کنترل می‌کند و از مص�
 
 بررسی عملکرد Redis Sentinel هنگام از دسترس خارج شدن Redis Primary و اطمینان از اینکه یکی از Replicaها به‌عنوان Primary جدید انتخاب می‌شود.
 
-> هشدار: این تست باعث قطعی موقت Redis و احتمال از دست رفتن آخرین Writeهای تأییدنشده می‌شود؛ فقط در محیط کنترل‌شده یا بازه نگهداری اجرا شود. پیش از اجرا، سلامت Replicaها و وضعیت همگام‌سازی را بررسی کنید.
 
 ۱. بررسی وضعیت اولیه
 
 ابتدا از طریق Sentinel، آدرس Master فعلی را دریافت کنید:
 
-redis-cli -h <SENTINEL_IP> -p 26379 \
+export SENTINEL_PASSWORD='YourSentinelPassword'
+
+REDISCLI_AUTH="$SENTINEL_PASSWORD" redis-cli \
+  -h <SENTINEL_IP> -p 26379 \
   SENTINEL get-master-addr-by-name <MASTER_NAME>
 
 وضعیت Master و Replicaها را بررسی کنید:
 
-redis-cli -h <SENTINEL_IP> -p 26379 \
+REDISCLI_AUTH="$SENTINEL_PASSWORD" redis-cli -h <SENTINEL_IP> -p 26379 \
   SENTINEL master <MASTER_NAME>
 
-redis-cli -h <SENTINEL_IP> -p 26379 \
+REDISCLI_AUTH="$SENTINEL_PASSWORD" redis-cli -h <SENTINEL_IP> -p 26379 \
   SENTINEL replicas <MASTER_NAME>
-
-در صورت فعال بودن احراز هویت، پارامترهای متناسب با تنظیمات Redis و Sentinel را اضافه کنید. <MASTER_NAME> باید با نام تعریف‌شده در پیکربندی Sentinel یکسان باشد.
 
 ۲. متوقف کردن Redis Primary با Ansible
 
 پس از اطمینان از اینکه گروه Inventory فقط شامل سرور Primary فعلی است، سرویس Redis را متوقف کنید:
 
-ansible <REDIS_MASTER_GROUP> -i <INVENTORY_FILE> \
-  -b -m ansible.builtin.service \
+ansible redis_master -i inventory.ini \
+  -b -k -K \
+  -m ansible.builtin.service \
   -a "name=redis-server state=stopped"
 
-<REDIS_MASTER_GROUP>: نام گروه یا Host مربوط به Primary فعلی در Inventory
-<INVENTORY_FILE>: مسیر فایل Inventory
 
-قبل از اجرا، مقصد Ansible را بررسی کنید. دستور را روی کل گروه Redis یا روی Replicaها اجرا نکنید.
 
 ۳. بررسی انجام Failover
 
 پس از توقف Primary، برای تشخیص خرابی و انجام Failover توسط Sentinel فرصت دهید. سپس آدرس Master جدید را دریافت کنید:
 
-redis-cli -h <SENTINEL_IP> -p 26379 \
-  SENTINEL get-master-addr-by-name <MASTER_NAME>
+REDISCLI_AUTH="$SENTINEL_PASSWORD" redis-cli \
+  -h <SENTINEL_IP> -p 26379 \
+  SENTINEL get-master-addr-by-name mymaster
 
 وضعیت Sentinel را دوباره بررسی کنید:
 
-redis-cli -h <SENTINEL_IP> -p 26379 \
-  SENTINEL master <MASTER_NAME>
+REDISCLI_AUTH="$SENTINEL_PASSWORD" redis-cli \
+  -h <SENTINEL_IP> -p 26379 \
+  SENTINEL master mymaster
 
-redis-cli -h <SENTINEL_IP> -p 26379 \
-  SENTINEL replicas <MASTER_NAME>
+REDISCLI_AUTH="$SENTINEL_PASSWORD" redis-cli \
+  -h <SENTINEL_IP> -p 26379 \
+  SENTINEL replicas mymaster
 
 برای تأیید نقش Redis جدید:
 
-redis-cli -h <NEW_MASTER_IP> -p 6379 INFO replication
+REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli \
+  -h <NEW_MASTER_IP> -p 6379 \
+  INFO replication
 
 انتظار می‌رود مقدار role برابر master باشد.
 
@@ -774,7 +777,6 @@ Failover با موفقیت انجام شده باشد.
 دستور SENTINEL get-master-addr-by-name آدرس Primary جدید را برگرداند.
 اتصال و عملیات کنترل‌شده Read/Write از طریق برنامه یا Redis Client پس از Failover موفق باشد.
 
-صرفاً دریافت آدرس جدید از Sentinel اثبات نمی‌کند که کلاینت برنامه نیز به Primary جدید متصل شده است؛ رفتار Reconnect و Service Discovery کلاینت باید جداگانه بررسی شود.
 
 ۵. راه‌اندازی مجدد Redis قبلی
 
@@ -786,26 +788,3 @@ ansible <REDIS_MASTER_GROUP> -i <INVENTORY_FILE> \
 
 توجه: Redis قبلی لزوماً دوباره Primary نمی‌شود. نقش آن را از خروجی INFO replication و وضعیت Sentinel بررسی کنید. در حالت معمول انتظار می‌رود به‌عنوان Replica به Primary فعلی متصل شود؛ این موضوع باید از وضعیت واقعی تأیید شود.
 
-۶. بررسی نهایی
-
-روی Redis قبلی و Primary جدید اجرا کنید:
-
-redis-cli -h <REDIS_IP> -p 6379 INFO replication
-
-و آدرس Master را از Sentinel بررسی کنید:
-
-redis-cli -h <SENTINEL_IP> -p 26379 \
-  SENTINEL get-master-addr-by-name <MASTER_NAME>
-
-در پایان، نقش‌ها، وضعیت اتصال Replica به Master و موفقیت عملیات کنترل‌شده برنامه را ثبت کنید.
-
-اطلاعاتی که باید در گزارش تست ثبت شوند
-
-تاریخ و ساعت شروع تست
-آدرس Primary قبل از تست
-آدرس Primary جدید پس از Failover
-مدت زمان تشخیص خرابی و انجام Failover
-وضعیت هر سه Sentinel و تعداد Sentinelهای در دسترس
-وضعیت Replication پس از Failover
-خطاها یا قطعی مشاهده‌شده در برنامه
-نتیجه تست Read/Write و وضعیت Redis قبلی پس از راه‌اندازی مجدد
