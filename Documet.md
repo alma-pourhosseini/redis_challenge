@@ -150,7 +150,6 @@ docker node update --availability active <NODE_NAME>
 | 7946 | TCP/UDP | ارتباط و کشف نودها (Gossip) |
 | 4789 | UDP | ترافیک Overlay Network مبتنی بر VXLAN |
 
-این پورت‌ها باید در Firewall فقط بین IPهای اعضای کلاستر مجاز باشند.
 
 ---
 
