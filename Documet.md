@@ -340,7 +340,7 @@ Runner محیط اجرای Jobهای Workflow است. پس از رخ دادن ر
 8. Push کردن Image به Registry.
 
 Runner می‌تواند GitHub-hosted باشد یا به‌صورت Self-hosted روی ماشین متعلق به پروژه نصب شود. نوع Runner باید با Workflow واقعی پروژه تطبیق داده شود.
-
+برای اجرای workflow مربوط به ci.yml نیاز هست tag زده بشود تا workflow اجرا شود و این مورد براساس سیاست تیم تعیین می شود.
 ### ۹.۲. Build و Test
 
 نمونه مفهومی Workflow:
