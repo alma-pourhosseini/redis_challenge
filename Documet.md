@@ -13,7 +13,7 @@
 ترافیک ورودی از طریق DNS Load Balancing آروان بین دو IP مربوط به Nginx توزیع می‌شود. سپس Nginxها درخواست‌ها را با الگوریتم Round Robin به دو Replica برنامه ارسال می‌کنند.
 
 برای مانیتورینگ از Prometheus و Grafana، برای جمع‌آوری متریک‌ها از Node Exporter، cAdvisor، Redis Exporter و Nginx Exporter و برای جمع‌آوری لاگ از Alloy و Loki استفاده شد. فرایند CI/CD نیز با GitHub Actions و انتشار Docker Image در GHCR طراحی شد.
-
+برای الرت هم میتونیم از alertmanager استفاده کنیم ولی چون در حال حاضر سرویسی مانند mattermost نداریم برای اتصال راه اندازی نشد.
 در تست ۹۰۰ VU، حدود ۱.۶ میلیون درخواست با نرخ متوسط ۲٬۹۶۲.۳۳ درخواست در ثانیه ثبت شد. نرخ خطای HTTP برابر صفر و P95 کلی حدود ۱۲۸.۸۱ میلی‌ثانیه بود.
 
 ---
